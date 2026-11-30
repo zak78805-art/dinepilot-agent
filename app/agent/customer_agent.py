@@ -1,7 +1,7 @@
 from agentscope.tool import FunctionTool, Toolkit
 
 from app.agent.merchant_agent import MerchantAgent, _run_tool
-from app.agent.customer_prompts import CUSTOMER_SYSTEM_PROMPT
+from app.agent.customer_prompts import CUSTOMER_PROMPT_VERSION, CUSTOMER_SYSTEM_PROMPT
 from app.tools import customer_tools
 
 
@@ -39,6 +39,7 @@ async def _detail(order_id: int) -> dict:
 class CustomerAgent(MerchantAgent):
     """复用模型/执行机制，而不是复用商家工具或会话实例。"""
     actor_role = 'customer'
+    prompt_version = CUSTOMER_PROMPT_VERSION
 
     def _create_agent(self):
         return self._build_agent(self._create_toolkit(), CUSTOMER_SYSTEM_PROMPT, 'customer_assistant')

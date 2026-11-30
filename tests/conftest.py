@@ -10,12 +10,14 @@ import pytest
 
 from app.api import routes as _routes
 from app.observability import telemetry as _telemetry
+from app.security.identity_cache import identity_cache as _identity_cache
 
 
 @pytest.fixture(autouse=True)
 def isolate_telemetry_log(monkeypatch, tmp_path):
     monkeypatch.setattr(_telemetry, '_DEFAULT_TELEMETRY_PATH', tmp_path / 'telemetry.jsonl')
     _routes.chat_rate_limiter.reset()
+    _identity_cache.clear()
 
 
 @pytest.fixture(autouse=True)

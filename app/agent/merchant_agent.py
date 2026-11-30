@@ -17,8 +17,9 @@ from agentscope.message import Msg, TextBlock, UserMsg
 from agentscope.model import OpenAIChatModel
 from agentscope.tool import FunctionTool, Toolkit
 
-from app.agent.prompts import MERCHANT_SYSTEM_PROMPT
+from app.agent.prompts import MERCHANT_PROMPT_VERSION, MERCHANT_SYSTEM_PROMPT
 from app.approval.manager import ApprovalManager, ApprovalTicket
+from app.clients.http_pool import get_shared_llm_client
 from app.config import get_settings
 from app.models.request import AgentChatRequest
 from app.models.response import (
@@ -218,10 +219,14 @@ async def _request_dish_status_change(
     )
 
 
+_ORIG_OPENAI_CHAT_MODEL = OpenAIChatModel
+
+
 class MerchantAgent:
     """基于 AgentScope 的商家经营 Agent 入口。"""
 
     actor_role = 'merchant'
+    prompt_version = MERCHANT_PROMPT_VERSION
 
     def __init__(
         self,
@@ -321,21 +326,40 @@ class MerchantAgent:
             api_key=self.settings.dashscope_api_key,
             base_url=self.settings.dashscope_base_url,
         )
-        model = OpenAIChatModel(
-            credential=credential,
-            model=self.settings.agent_model,
-            stream=False,
-        )
-        return Agent(
+        uses_shared_http = False
+        if OpenAIChatModel is _ORIG_OPENAI_CHAT_MODEL:
+            llm_timeout = getattr(self.settings, 'llm_http_timeout_seconds', 60.0)
+            client_kwargs: dict = {'timeout': llm_timeout}
+            shared_http = get_shared_llm_client()
+            if shared_http is not None:
+                client_kwargs['http_client'] = shared_http
+                uses_shared_http = True
+            model = OpenAIChatModel(
+                credential=credential,
+                model=self.settings.agent_model,
+                stream=False,
+                client_kwargs=client_kwargs,
+            )
+        else:
+            model = OpenAIChatModel(
+                credential=credential,
+                model=self.settings.agent_model,
+                stream=False,
+            )
+        agent = Agent(
             name=name,
             system_prompt=system_prompt,
             model=model,
             toolkit=toolkit,
             react_config=ReActConfig(max_iters=6),
         )
+        agent._uses_shared_llm_http = uses_shared_http
+        return agent
 
     @staticmethod
     async def _dispose_agent(agent):
+        if getattr(agent, '_uses_shared_llm_http', False):
+            return
         await agent.model.client.close()
 
     async def shutdown(self) -> None:
@@ -483,6 +507,7 @@ class MerchantAgent:
                 total_ms=(time.monotonic() - started) * 1000,
                 tool_calls=calls,
                 compacted=compacted,
+                prompt_version=self.prompt_version,
                 trace_id=trace_id,
             )
             raise
@@ -528,6 +553,7 @@ class MerchantAgent:
             total_tokens=tot_tok,
             approval_created=latest_approval is not None,
             review_submitted=report_review is not None and report_review.review_id is not None,
+            prompt_version=self.prompt_version,
             trace_id=trace_id,
         )
         return AgentChatResponse(
@@ -639,6 +665,7 @@ class MerchantAgent:
                 total_ms=(time.monotonic() - started) * 1000,
                 tool_calls=calls,
                 compacted=compacted,
+                prompt_version=self.prompt_version,
                 trace_id=trace_id,
             )
             raise
@@ -695,6 +722,7 @@ class MerchantAgent:
             total_tokens=tot_tok,
             approval_created=latest_approval is not None,
             review_submitted=report_review is not None and report_review.review_id is not None,
+            prompt_version=self.prompt_version,
             trace_id=trace_id,
         )
         payload = response.model_dump()

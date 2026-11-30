@@ -26,7 +26,7 @@
 | **经营报告幻觉复核准确率** | 有效结论准确率 **100%（33/33）**，误报率 **0.0%**，漏报率 **0.0%** | 36 例 8 类基准集真机评测（[review-eval-36-live-qwen3.7-plus.json](docs/benchmarks/review-eval-36-live-qwen3.7-plus.json)） |
 | **两阶段复核成本与超时优化** | 确定性规则 **0.031 ms / 0 Token** 拦截 **19.4%** 数值硬错误；超时率由 **35.7% 降至 8.3%** | `numeric_rules.py` 整数分/万分比预检 + 超时调优 A/B 对比 |
 | **受控并行环比工作流加速** | 5 路后端聚合查询由串行 `604.9 ms` 降至 **`131.3 ms`**（**4.61× 加速**，延迟降低 **78.3%**） | 离线 I/O 基准压测（[parallel-workflow-bench.json](docs/benchmarks/parallel-workflow-bench.json)） |
-| **自动化回归与安全红队覆盖** | Python **286 passed** · Node **58 passed** · Java 身份契约 **7 passed** · 密钥扫描 **0 泄漏** | 全离线零网络沙箱门禁（`tests/conftest.py` + `tools/secret_scan.py` + GitHub Actions CI） |
+| **自动化回归与安全红队覆盖** | Python **291 passed** · Node **58 passed** · Java 身份契约 **7 passed** · 密钥扫描 **0 泄漏** | 全离线零网络沙箱门禁（`tests/conftest.py` + `tools/secret_scan.py` + GitHub Actions CI） |
 
 ---
 
@@ -158,9 +158,9 @@ sequenceDiagram
 | [app/review/numeric_rules.py](app/review/numeric_rules.py) / [manager.py](app/review/manager.py) | 0-Token 整数分/万分比确定性预检规则、空白 `Context` 有界异步复核池 |
 | [app/approval/manager.py](app/approval/manager.py) / [audit_log.py](app/approval/audit_log.py) | HITL 人工审批状态机、TTL 过期、乐观冲突校验、Redis 分布式锁与 JSONL 审计 |
 | [app/memory/session_store.py](app/memory/session_store.py) / [context_compactor.py](app/memory/context_compactor.py) | 有界会话管理、多轮滑动窗口与结构化摘要压缩 |
-| [app/storage/redis_store.py](app/storage/redis_store.py) / [app/clients/http_pool.py](app/clients/http_pool.py) | 可选 Redis 跨进程状态持久化（`SET NX PX` + Lua）与共享 HTTP 连接池 |
-| [app/security/rate_limit.py](app/security/rate_limit.py) | 按 `(role, user_id)` 滑动窗口 RPM 限流与自然日 Token 配额熔断（HTTP 429 + `Retry-After`） |
-| [app/observability/telemetry.py](app/observability/telemetry.py) / [tools/telemetry_report.py](tools/telemetry_report.py) | 零隐私结构化遥测采集与 P50/P95 延迟 / Token FinOps 统计 CLI |
+| [app/storage/redis_store.py](app/storage/redis_store.py) / [app/clients/http_pool.py](app/clients/http_pool.py) | 可选 Redis 跨进程状态持久化（`SET NX PX` + Lua）与后端/LLM 双共享 HTTP 连接池 |
+| [app/security/rate_limit.py](app/security/rate_limit.py) / [identity_cache.py](app/security/identity_cache.py) | Redis Lua 多节点全局 RPM 滑动窗口限流（429）、自然日 Token 配额与 20s SHA-256 鉴权缓存 |
+| [app/main.py](app/main.py) / [app/observability/telemetry.py](app/observability/telemetry.py) | `/healthz` + `/readyz` 就绪探针与停机排水、`prompt_version` 打标及 P50/P95 FinOps 遥测 |
 | [Dockerfile](Dockerfile) / [docker-compose.yml](docker-compose.yml) / [.github/workflows/ci.yml](.github/workflows/ci.yml) | 非 root 容器镜像、Redis 编排一键启动与 GitHub Actions 自动化离线门禁 |
 | [docs/index.html](docs/index.html) / [web/index.html](web/index.html) / [web/core.mjs](web/core.mjs) | GitHub Pages 零后端交互演示页 + 商家端（含停止生成/复制/重试）与顾客端原生前端 |
 | [tests/test_day11_security_matrix.py](tests/test_day11_security_matrix.py) | 纵向跨角色越权、横向管理员隔离、头注入与 Prompt Injection 安全红队回归 |
@@ -177,7 +177,7 @@ python -m venv .venv
 # Windows: .\.venv\Scripts\activate   |   macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 
-# 2. 运行 Python 全量单元测试与安全攻防矩阵（286 条用例，0 模型调用）
+# 2. 运行 Python 全量单元测试与安全攻防矩阵（291 条用例，0 模型调用）
 python -B -m pytest tests -q
 
 # 3. 运行前端核心与双端交互测试（Node 18+）

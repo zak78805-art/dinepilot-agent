@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     backend_http_max_connections: int = Field(default=50, gt=0, le=500)
     backend_http_max_keepalive: int = Field(default=20, ge=0, le=500)
     backend_http_timeout_seconds: float = Field(default=10.0, gt=0, le=120.0)
+    llm_http_max_connections: int = Field(default=50, gt=0, le=500)
+    llm_http_max_keepalive: int = Field(default=20, ge=0, le=500)
+    llm_http_timeout_seconds: float = Field(default=60.0, gt=0, le=300.0)
+    auth_identity_cache_ttl_seconds: float = Field(default=20.0, ge=0.0, le=300.0)
     agent_session_idle_seconds: int = Field(default=1800, gt=0)
     agent_session_max_entries: int = Field(default=500, gt=0)
     context_max_messages: int = Field(default=12, ge=4, le=200)
@@ -44,6 +48,8 @@ class Settings(BaseSettings):
     @field_validator(
         'backend_http_max_connections',
         'backend_http_max_keepalive',
+        'llm_http_max_connections',
+        'llm_http_max_keepalive',
         'agent_session_idle_seconds',
         'agent_session_max_entries',
         'context_max_messages',
@@ -69,6 +75,8 @@ class Settings(BaseSettings):
     @field_validator(
         'redis_socket_timeout_seconds',
         'backend_http_timeout_seconds',
+        'llm_http_timeout_seconds',
+        'auth_identity_cache_ttl_seconds',
         'report_review_ttl_seconds',
         'report_review_timeout_seconds',
         'report_review_http_timeout_seconds',
@@ -93,6 +101,8 @@ class Settings(BaseSettings):
             raise ValueError('report_review_http_timeout_seconds 不能大于 report_review_timeout_seconds')
         if self.backend_http_max_keepalive > self.backend_http_max_connections:
             raise ValueError('backend_http_max_keepalive 不能大于 backend_http_max_connections')
+        if self.llm_http_max_keepalive > self.llm_http_max_connections:
+            raise ValueError('llm_http_max_keepalive 不能大于 llm_http_max_connections')
         if self.context_keep_recent_messages >= self.context_max_messages:
             raise ValueError('context_keep_recent_messages 必须小于 context_max_messages')
         return self

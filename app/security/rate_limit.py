@@ -7,11 +7,34 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 import logging
 import math
+import secrets
 import time
 from typing import Literal
 
 logger = logging.getLogger(__name__)
 _BEIJING_TZ = timezone(timedelta(hours=8))
+
+# Atomic multi-pod sliding-window RPM limiter in Redis (ZSET of request timestamps in ms).
+# Returns {allowed (1|0), retry_after_ms}.
+_REDIS_RPM_SLIDING_WINDOW_LUA = """
+local key = KEYS[1]
+local now_ms = tonumber(ARGV[1])
+local window_ms = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local member = ARGV[4]
+
+redis.call("ZREMRANGEBYSCORE", key, "-inf", now_ms - window_ms)
+local count = redis.call("ZCARD", key)
+if count >= limit then
+    local oldest = redis.call("ZRANGE", key, 0, 0, "WITHSCORES")
+    local oldest_ms = tonumber(oldest[2]) or now_ms
+    local retry_ms = math.max(1000, window_ms - (now_ms - oldest_ms))
+    return {0, retry_ms}
+end
+redis.call("ZADD", key, now_ms, member)
+redis.call("PEXPIRE", key, window_ms + 5000)
+return {1, 0}
+"""
 
 
 class RateLimitExceededError(RuntimeError):
@@ -115,6 +138,34 @@ class ActorRateLimiter:
         except Exception:
             logger.warning('Redis daily token increment unavailable; tracked locally')
 
+    async def _redis_check_and_consume_rpm(self, role: str, operator_id: int) -> tuple[bool, int] | None:
+        """Run atomic Redis Lua ZSET sliding window across pods; return None if Redis unavailable."""
+        if self._state_store is None:
+            return None
+        try:
+            client = self._state_store._get_client()
+            key = f'{self._state_store.key_prefix}:rpm:{role}:{operator_id}'
+            now_ms = int(time.time() * 1000)
+            window_ms = int(round(self.window_seconds * 1000))
+            member = f'{now_ms}:{secrets.token_hex(4)}'
+            result = await client.eval(
+                _REDIS_RPM_SLIDING_WINDOW_LUA,
+                1,
+                key,
+                str(now_ms),
+                str(window_ms),
+                str(self.max_requests_per_minute),
+                member,
+            )
+            if isinstance(result, (list, tuple)) and len(result) >= 2:
+                allowed = int(result[0]) == 1
+                retry_ms = int(result[1])
+                return allowed, max(1, int(math.ceil(retry_ms / 1000.0)))
+            return None
+        except Exception:
+            logger.warning('Redis sliding-window RPM unavailable; falling back to local window')
+            return None
+
     async def check_and_consume_request(self, *, role: str, operator_id: int) -> None:
         """Enforce daily token budget and per-minute RPM limit for `(role, operator_id)`."""
         today_str, seconds_to_midnight = _beijing_date_and_seconds_to_midnight()
@@ -131,7 +182,19 @@ class ActorRateLimiter:
                 message='今日 AI 对话 Token 配额已达上限，请明日再试或联系管理员。',
             )
 
-        # 2. Sliding-window RPM check
+        # 2. Global multi-pod Redis Lua sliding-window RPM check (falls back to local window)
+        redis_rpm = await self._redis_check_and_consume_rpm(role, operator_id)
+        if redis_rpm is not None:
+            allowed, retry_after = redis_rpm
+            if not allowed:
+                raise RateLimitExceededError(
+                    retry_after=retry_after,
+                    reason='rpm',
+                    message=f'请求过于频繁，请在 {retry_after} 秒后再试。',
+                )
+            return
+
+        # 3. Local sliding-window RPM fallback
         now = self._clock()
         actor = (role, operator_id)
         stamps = self._windows.get(actor)

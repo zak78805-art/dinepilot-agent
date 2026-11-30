@@ -75,17 +75,24 @@ def record_chat_turn_telemetry(
     total_tokens: int | None = None,
     approval_created: bool = False,
     review_submitted: bool = False,
+    prompt_version: str | None = None,
     trace_id: str | None = None,
     log_path: Path | None = None,
 ) -> bool:
     """Write a strictly de-identified per-turn telemetry record."""
     resolved_trace = _safe_id(trace_id or get_current_trace_id())
     safe_tools = _safe_names(tool_calls)
+    safe_prompt_ver = (
+        prompt_version.strip()[:40]
+        if isinstance(prompt_version, str) and re.fullmatch(r'[a-zA-Z0-9_.-]{1,40}', prompt_version.strip())
+        else None
+    )
     entry = {
         'timestamp': datetime.now(_BEIJING_TZ).isoformat(timespec='milliseconds'),
         'event': 'chat_turn',
         'trace_id': resolved_trace,
         'agent_role': 'customer' if agent_role == 'customer' else 'merchant',
+        'prompt_version': safe_prompt_ver,
         'operator_id': int(operator_id) if type(operator_id) is int else None,
         'session_id': _safe_id(session_id),
         'stream': bool(stream),

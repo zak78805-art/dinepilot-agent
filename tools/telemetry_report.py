@@ -82,10 +82,14 @@ def summarize_telemetry(
         return out
 
     tool_counter: Counter[str] = Counter()
+    prompt_version_counter: Counter[str] = Counter()
     for t in turns:
         for tname in t.get('tool_calls') or ():
             if isinstance(tname, str):
                 tool_counter[tname] += 1
+        pver = t.get('prompt_version')
+        if isinstance(pver, str) and pver:
+            prompt_version_counter[pver] += 1
 
     in_tokens = [int(t['input_tokens']) for t in turns if type(t.get('input_tokens')) is int]
     out_tokens = [int(t['output_tokens']) for t in turns if type(t.get('output_tokens')) is int]
@@ -146,6 +150,7 @@ def summarize_telemetry(
             'per_turn': _dist_summary(tot_tokens),
         },
         'tools': dict(tool_counter.most_common()),
+        'prompt_versions': dict(prompt_version_counter.most_common()),
         'async_reviews': {
             'total': total_review_count,
             'pass': verdict_counter.get('pass', 0),
